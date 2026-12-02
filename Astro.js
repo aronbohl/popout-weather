@@ -1,6 +1,6 @@
 // Moon phase, illumination and moonrise, computed locally (Open-Meteo has no
-// lunar data). The formulas are SunCalc's (Vladimir Agafonkin, BSD-2-Clause),
-// after Astronomical Algorithms (Meeus).
+// lunar data). The formulas are SunCalc's (Volodymyr Agafonkin, BSD-2-Clause;
+// its notice is in LICENSE), after Astronomical Algorithms (Meeus).
 
 var RAD = Math.PI / 180
 var DAY_MS = 86400000

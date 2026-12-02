@@ -193,4 +193,5 @@ service; run `omarchy restart shell` after changes. Logs:
 ## License
 
 MIT, see [LICENSE](LICENSE), which also carries Omarchy's MIT notice for a small
-helper taken from its weather plugin.
+helper taken from its weather plugin, and SunCalc's BSD-2-Clause notice for the
+moon formulas in Astro.js.
