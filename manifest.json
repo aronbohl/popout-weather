@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.aronbohl.popout-weather",
   "name": "Popout Weather",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Aron Bohl",
   "license": "MIT",
   "description": "Weather for Omarchy: a bar icon with severity-colored alerts, an extended popover, and a full keyboard-first Weather app.",
@@ -21,7 +21,7 @@
     "description": "Sky icon with severity-colored alerts and a forecast popover",
     "category": "Info",
     "allowMultiple": false,
-    "defaultSection": "center",
+    "defaultSection": "centerEnd",
     "schema": [
       {
         "key": "units",

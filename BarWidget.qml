@@ -1,5 +1,5 @@
 import QtQuick
-import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -43,8 +43,11 @@ BarWidget {
     else toggle()
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // A fixed-size icon: on a left/right bar it spans the bar's thickness and
+  // takes one icon slot along it; on a top/bottom bar the reverse. The icon
+  // stays centered, so fixedEdge needs no handling.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
   onSettingsChanged: applySettings()
   onServiceChanged: applySettings()
 
@@ -80,11 +83,11 @@ BarWidget {
     bar: root.bar
     // Cloud until the first forecast lands, so the widget never vanishes.
     text: root.current ? Model.glyph(root.current.code, root.current.isDay) : "\ue33d"
-    slotSize: Style.bar.statusSlot
+    slotSize: Commons.Style.bar.statusSlot
     active: root.alerting
     activeColor: root.alerting
       ? Qt.rgba(root.alertColor.r, root.alertColor.g, root.alertColor.b, 0.35 + 0.65 * root.pulse)
-      : (root.bar ? root.bar.urgent : Color.urgent)
+      : (root.bar ? root.bar.urgent : Commons.Color.urgent)
     dimmed: !root.service || root.service.offline || !root.service.hasData
     tooltipText: ""
     onPressed: function(b) { root.press(b) }

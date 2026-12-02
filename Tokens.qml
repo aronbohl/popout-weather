@@ -1,6 +1,6 @@
 import QtQuick
 import Quickshell.Io
-import qs.Commons
+import qs.Commons as Commons
 import "Palette.js" as Palette
 
 // Design tokens shared by every Weather surface. One instance lives on the
@@ -13,9 +13,9 @@ QtObject {
   property var themePalette: ({})
 
   readonly property var values: Palette.build(themePalette, {
-    background: String(Color.background),
-    foreground: String(Color.foreground),
-    accent: String(Color.accent)
+    background: String(Commons.Color.background),
+    foreground: String(Commons.Color.foreground),
+    accent: String(Commons.Color.accent)
   })
 
   readonly property bool light: values.light
@@ -32,11 +32,11 @@ QtObject {
   // Good → hazardous meter colors (AQI, UV), as hex strings for gradients.
   readonly property var scale: values.scale
 
-  readonly property string fontFamily: Style.fontFamily
+  readonly property string fontFamily: Commons.Style.fontFamily
 
   // Design sizes are specified at the default 12px base; follow the user's text size.
   function px(size) {
-    return Math.max(1, Math.round(size * Style.fontScale))
+    return Math.max(1, Math.round(size * Commons.Style.fontScale))
   }
 
   // statement | advisory | watch | warning | emergency → color.
@@ -45,7 +45,7 @@ QtObject {
   }
 
   property FileView colorsFile: FileView {
-    path: Color.currentThemePath + "/colors.toml"
+    path: Commons.Color.currentThemePath + "/colors.toml"
     watchChanges: true
     printErrors: false
     onLoaded: root.themePalette = Palette.parseToml(text())
@@ -56,7 +56,7 @@ QtObject {
   // Theme switches arrive over IPC and update Color without touching the
   // watched path (the theme directory is swapped), so re-read on any change.
   property Connections themeSwitch: Connections {
-    target: Color
+    target: Commons.Color
     function onBackgroundChanged() { root.colorsFile.reload() }
     function onForegroundChanged() { root.colorsFile.reload() }
     function onAccentChanged() { root.colorsFile.reload() }
