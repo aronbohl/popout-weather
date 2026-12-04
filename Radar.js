@@ -13,6 +13,15 @@ var MAX_ZOOM = 7
 
 var MAPS_URL = "https://api.rainviewer.com/public/weather-maps.json"
 
+// Tile requests carry location-derived tile numbers, so they only ever go to
+// RainViewer's tile server: weather-maps.json must name this host, and each
+// frame path must look like RainViewer's ("/v2/radar/4207a0bc53b1").
+var TILE_HOST = "https://tilecache.rainviewer.com"
+var FRAME_PATH = /^\/v2\/radar\/[0-9a-f]{1,64}$/
+// The free API serves 2 h of frames at 10 min: 13. Every frame loads a full
+// set of tiles, so only the newest 13 are kept, whatever the response holds.
+var MAX_FRAMES = 13
+
 // Universal Blue, light → heavy, sampled from live tiles; for the legend.
 var LEGEND = ["#88ddee", "#0091ca", "#004768", "#ffee00", "#ff8100", "#e00000", "#ff60ff"]
 
@@ -58,23 +67,40 @@ function tiles(lat, lon, z, width, height) {
   return out
 }
 
-// weather-maps.json → { host, frames: [{ time (ms), path }] }, oldest first.
+function validFramePath(path) {
+  return typeof path === "string" && FRAME_PATH.test(path)
+}
+
+// weather-maps.json → { host, frames: [{ time (ms), path }] }, oldest first,
+// at most MAX_FRAMES (the newest). Null for any other host, so radar goes
+// blank rather than requesting tiles elsewhere; malformed frames are dropped.
 function parseFrames(raw) {
   try {
     var data = typeof raw === "string" ? JSON.parse(raw) : raw
-    var past = data && data.radar && Array.isArray(data.radar.past) ? data.radar.past : []
-    var frames = past.filter(function(f) { return f && f.path && isFinite(f.time) })
-      .map(function(f) { return { time: f.time * 1000, path: String(f.path) } })
+    if (!data || data.host !== TILE_HOST) return null
+    var past = data.radar && Array.isArray(data.radar.past) ? data.radar.past : []
+    var seen = {}
+    var frames = []
+    for (var i = 0; i < past.length; i++) {
+      var f = past[i]
+      if (!f || !validFramePath(f.path) || typeof f.time !== "number" || !isFinite(f.time)) continue
+      if (seen[f.path]) continue
+      seen[f.path] = true
+      frames.push({ time: f.time * 1000, path: f.path })
+    }
     frames.sort(function(a, b) { return a.time - b.time })
-    return frames.length && data.host ? { host: String(data.host), frames: frames } : null
+    frames = frames.slice(-MAX_FRAMES)
+    return frames.length ? { host: TILE_HOST, frames: frames } : null
   } catch (e) {
     return null
   }
 }
 
 // 512px images for each 256px tile, so radar stays sharp on HiDPI screens.
-function radarUrl(host, frame, tile) {
-  return host + frame.path + "/512/" + tile.z + "/" + tile.x + "/" + tile.y + "/2/1_1.png"
+// Always on TILE_HOST; "" (no request) for a frame path that isn't RainViewer's.
+function radarUrl(frame, tile) {
+  if (!frame || !validFramePath(frame.path)) return ""
+  return TILE_HOST + frame.path + "/512/" + tile.z + "/" + tile.x + "/" + tile.y + "/2/1_1.png"
 }
 
 // "now" for the newest frame, else how long before it: "−10m", "−1h 20m".
@@ -170,6 +196,7 @@ function fullMapRedirect(url) {
 if (typeof module !== "undefined") {
   module.exports = {
     TILE: TILE, MIN_ZOOM: MIN_ZOOM, MAX_ZOOM: MAX_ZOOM, MAPS_URL: MAPS_URL, LEGEND: LEGEND,
+    TILE_HOST: TILE_HOST, MAX_FRAMES: MAX_FRAMES,
     clampZoom: clampZoom, project: project, tiles: tiles, parseFrames: parseFrames,
     radarUrl: radarUrl, frameLabel: frameLabel, basemapView: basemapView, fullMapUrl: fullMapUrl, fullMapRedirect: fullMapRedirect
   }

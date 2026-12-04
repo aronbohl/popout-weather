@@ -139,7 +139,7 @@ Box {
             width: Radar.TILE
             height: Radar.TILE
             sourceSize: Qt.size(Radar.TILE * 2, Radar.TILE * 2)
-            source: root.loadedFrames[frame.modelData.path] ? Radar.radarUrl(root.radar.host, frame.modelData, modelData) : ""
+            source: root.loadedFrames[frame.modelData.path] ? Radar.radarUrl(frame.modelData, modelData) : ""
             asynchronous: true
             opacity: 0.85
           }

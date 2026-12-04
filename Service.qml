@@ -469,7 +469,7 @@ Item {
     id: forecastProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.onForecast(text.length > 0, text)
+      onStreamFinished: { var body = Api.bounded(text); root.onForecast(body.length > 0, body) }
     }
   }
 
@@ -477,7 +477,7 @@ Item {
     id: airQualityProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.onAirQuality(text.length > 0, text)
+      onStreamFinished: { var body = Api.bounded(text); root.onAirQuality(body.length > 0, body) }
     }
   }
 
@@ -485,7 +485,7 @@ Item {
     id: alertsProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.onAlerts(root.alertQueueLocation, text)
+      onStreamFinished: root.onAlerts(root.alertQueueLocation, Api.bounded(text))
     }
     // Chained from exit, not stream end: `running` is still true until here.
     onExited: Qt.callLater(root.nextAlerts)
@@ -496,7 +496,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        var parsed = Radar.parseFrames(text)
+        var parsed = Radar.parseFrames(Api.bounded(text))
         if (!parsed) return
         root.radar = parsed
         root.radarFetchedAt = Date.now()
@@ -511,7 +511,7 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         root.searchedQuery = geocodeProc.query
-        root.searchResults = Model.parseGeocoding(text)
+        root.searchResults = Model.parseGeocoding(Api.bounded(text))
       }
     }
     onExited: {

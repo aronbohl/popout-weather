@@ -63,3 +63,47 @@ test("request URLs stay out of process arguments", () => {
   assert.equal(request.environment.POPOUT_WEATHER_CURL_CONFIG,
     'url = "' + url.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"')
 })
+
+test("oversized responses count as failures", () => {
+  const max = Api.MAX_RESPONSE_BYTES
+  assert.equal(Api.bounded("x".repeat(max)), "x".repeat(max))
+  assert.equal(Api.bounded("x".repeat(max + 1)), "")
+  assert.equal(Api.bounded(undefined), "")
+})
+
+// The real pipeline against a local server: a gzip body that inflates far
+// past the cap is cut off at cap + 1 bytes after decompression, and a normal
+// body passes through whole.
+test("curl output is capped after decompression", { skip: !hasCurl() }, async () => {
+  const http = require("node:http")
+  const zlib = require("node:zlib")
+  const { spawn } = require("node:child_process")
+  const bomb = zlib.gzipSync(Buffer.alloc(Api.MAX_RESPONSE_BYTES * 8, 0x20))
+  const small = zlib.gzipSync(Buffer.from('{"ok":true}'))
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip" })
+    res.end(req.url === "/bomb" ? bomb : small)
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const run = (path) => new Promise((resolve, reject) => {
+    const request = Api.curl("http://127.0.0.1:" + server.address().port + path, 10)
+    const child = spawn(request.command[0], request.command.slice(1),
+      { env: Object.assign({}, process.env, request.environment) })
+    let bytes = 0
+    let body = ""
+    child.stdout.on("data", (chunk) => { bytes += chunk.length; if (body.length < 100) body += chunk })
+    child.on("error", reject)
+    child.on("close", () => resolve({ bytes, body }))
+  })
+  try {
+    assert.ok(bomb.length < 100 * 1024)
+    assert.equal((await run("/bomb")).bytes, Api.MAX_RESPONSE_BYTES + 1)
+    assert.equal((await run("/ok")).body, '{"ok":true}')
+  } finally {
+    server.close()
+  }
+})
+
+function hasCurl() {
+  return require("node:child_process").spawnSync("curl", ["--version"]).status === 0
+}

@@ -73,13 +73,20 @@ function nwsCovers(location) {
     || inBox(lat, lon, 17.8, 18.6, -67.3, -65.2)       // Puerto Rico
 }
 
+// The largest response body kept, in bytes. Real responses are tens of KB
+// (a long NWS alert list, a few hundred). curl's decompressed output passes
+// through `head -c`, so no more than one byte past this ever reaches memory,
+// and bounded() turns a body that reached it into a failed request.
+var MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
 // A GET as { command, environment } for a Process. The URL holds saved
 // coordinates or a search query, and other local users can read process
 // arguments, so it reaches curl as a config file on stdin, fed from an
 // environment variable (owner-only in /proc) by the shell's printf builtin.
 // NWS rejects requests without a User-Agent.
 function curl(url, timeoutSeconds) {
-  var argv = ["sh", "-c", 'printf "%s\\n" "$POPOUT_WEATHER_CURL_CONFIG" | curl -K - "$@"', "sh",
+  var argv = ["sh", "-c",
+    'printf "%s\\n" "$POPOUT_WEATHER_CURL_CONFIG" | curl -K - "$@" | head -c ' + (MAX_RESPONSE_BYTES + 1), "sh",
     "-fsS", "--compressed", "--max-time", String(timeoutSeconds || 10)]
   if (url.indexOf("api.weather.gov") !== -1)
     argv.push("-A", USER_AGENT, "-H", "Accept: application/geo+json")
@@ -87,9 +94,19 @@ function curl(url, timeoutSeconds) {
   return { command: argv, environment: { POPOUT_WEATHER_CURL_CONFIG: 'url = "' + quoted + '"' } }
 }
 
+// A Process's collected output, or "" (a failed request) when it reached the
+// cap. Every caller already treats empty output as failure. Characters
+// undercount UTF-8 bytes, so a cut that lands inside a multibyte character
+// can pass here; the body is truncated then and fails to parse as JSON.
+function bounded(text) {
+  var body = String(text || "")
+  return body.length > MAX_RESPONSE_BYTES ? "" : body
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     USER_AGENT: USER_AGENT, forecastUrl: forecastUrl, airQualityUrl: airQualityUrl, geocodeUrl: geocodeUrl,
-    alertsUrl: alertsUrl, nwsCovers: nwsCovers, curl: curl
+    alertsUrl: alertsUrl, nwsCovers: nwsCovers, curl: curl,
+    MAX_RESPONSE_BYTES: MAX_RESPONSE_BYTES, bounded: bounded
   }
 }

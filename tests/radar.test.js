@@ -45,8 +45,12 @@ test("weather-maps.json parses into frames, oldest first", () => {
 
 test("tile URLs and frame labels", () => {
   const tile = { x: 26, y: 48, z: 7 }
-  assert.equal(Radar.radarUrl("https://tilecache.rainviewer.com", { path: "/v2/radar/abc" }, tile),
+  assert.equal(Radar.radarUrl({ path: "/v2/radar/abc" }, tile),
     "https://tilecache.rainviewer.com/v2/radar/abc/512/7/26/48/2/1_1.png")
+  // Not a RainViewer frame path: no request at all.
+  for (const path of ["//evil.example/x", "/v2/radar/../../x", "/v2/radar/abc?x=1", "@evil.example/v2/radar/abc", ""])
+    assert.equal(Radar.radarUrl({ path }, tile), "", path)
+  assert.equal(Radar.radarUrl(null, tile), "")
   const newest = { time: 7200000 }
   assert.equal(Radar.frameLabel(newest, newest), "now")
   assert.equal(Radar.frameLabel({ time: 6600000 }, newest), "−10m")
@@ -90,4 +94,39 @@ test("full-map redirect page carries the escaped URL", () => {
   const page = Radar.fullMapRedirect(url + "&x=<b>")
   assert.ok(page.includes('content="0;url=' + url + '&amp;x=&lt;b>"'))
   assert.ok(!page.includes("<b>"))
+})
+
+const maps = (over) => Object.assign(JSON.parse(fixture("rainviewer-maps.json")), over)
+
+test("radar tiles only come from RainViewer's tile host", () => {
+  for (const host of ["https://evil.example", "http://tilecache.rainviewer.com",
+    "https://tilecache.rainviewer.com.evil.example", "https://tilecache.rainviewer.com@evil.example", "", null])
+    assert.equal(Radar.parseFrames(maps({ host })), null, String(host))
+  assert.equal(Radar.parseFrames(maps({})).host, Radar.TILE_HOST)
+})
+
+test("malformed radar frames are dropped", () => {
+  const good = { time: 1792150200, path: "/v2/radar/1bd7df47758c" }
+  const radar = Radar.parseFrames(maps({ radar: { past: [
+    good,
+    { time: 1792150800, path: "https://evil.example/v2/radar/abc" },
+    { time: 1792151400, path: "/v2/radar/../tiles" },
+    { time: 1792152000, path: "/v2/radar/ABC" },
+    { time: "1792152600", path: "/v2/radar/def" },
+    { time: Infinity, path: "/v2/radar/fed" },
+    { time: 1792153200, path: 12345 },
+    { time: 1792153800, path: "/v2/radar/1bd7df47758c" },
+    null
+  ] } }))
+  assert.deepEqual(radar.frames, [{ time: good.time * 1000, path: good.path }])
+  assert.equal(Radar.parseFrames(maps({ radar: { past: [{ time: 1, path: "/elsewhere" }] } })), null)
+})
+
+test("radar keeps only the newest frames", () => {
+  const past = []
+  for (let i = 0; i < 5000; i++) past.push({ time: 1792150200 + i * 600, path: "/v2/radar/" + i.toString(16) })
+  const radar = Radar.parseFrames(maps({ radar: { past: past.reverse() } }))
+  assert.equal(radar.frames.length, Radar.MAX_FRAMES)
+  assert.equal(radar.frames[Radar.MAX_FRAMES - 1].path, "/v2/radar/" + (4999).toString(16))
+  assert.ok(radar.frames.every((f, i) => i === 0 || f.time > radar.frames[i - 1].time))
 })
