@@ -107,3 +107,87 @@ test("curl output is capped after decompression", { skip: !hasCurl() }, async ()
 function hasCurl() {
   return require("node:child_process").spawnSync("curl", ["--version"]).status === 0
 }
+
+// Api.download against a local HTTPS server with a throwaway certificate.
+function hasOpenssl() {
+  return require("node:child_process").spawnSync("openssl", ["version"]).status === 0
+}
+
+test("downloads are HTTPS only, never redirected, and size-capped", { skip: !hasCurl() || !hasOpenssl() }, async () => {
+  const https = require("node:https")
+  const os = require("node:os")
+  const fs = require("node:fs")
+  const path = require("node:path")
+  const { spawn, spawnSync } = require("node:child_process")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "popout-weather-dl-"))
+  const key = path.join(dir, "key.pem")
+  const cert = path.join(dir, "cert.pem")
+  assert.equal(spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+    "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1",
+    "-addext", "subjectAltName=IP:127.0.0.1"]).status, 0)
+  const max = 1000
+  const hits = []
+  let hugeSent = false
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
+    hits.push(req.url)
+    if (req.url === "/ok") return res.end(Buffer.alloc(max, 7))
+    if (req.url === "/big") return res.end(Buffer.alloc(max * 50, 7))
+    if (req.url === "/huge") {
+      // 256 MiB streamed: far more than any socket buffer holds, so it only
+      // finishes sending if the client keeps reading past the cap.
+      const { Readable } = require("node:stream")
+      const chunk = Buffer.alloc(1 << 20, 7)
+      res.on("finish", () => { hugeSent = true })
+      return Readable.from((function* () { for (let i = 0; i < 256; i++) yield chunk })()).pipe(res)
+    }
+    if (req.url === "/redirect") {
+      res.writeHead(302, { Location: "https://127.0.0.1:" + server.address().port + "/elsewhere" })
+      return res.end("moved")
+    }
+    if (req.url === "/empty") return res.end()
+    res.writeHead(404)
+    res.end("nope")
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const base = "https://127.0.0.1:" + server.address().port
+  const tiles = path.join(dir, "tiles")
+  const run = (url, file) => new Promise((resolve, reject) => {
+    const request = Api.download(url, file, max, 10, ["--cacert", cert])
+    const child = spawn(request.command[0], request.command.slice(1),
+      { env: Object.assign({}, process.env, request.environment) })
+    child.on("error", reject)
+    child.on("close", (code) => resolve(code))
+  })
+  try {
+    // A good response lands whole, in an owner-only folder and file.
+    assert.equal(await run(base + "/ok", path.join(tiles, "ok.png")), 0)
+    assert.equal(fs.readFileSync(path.join(tiles, "ok.png")).length, max)
+    assert.equal(fs.statSync(tiles).mode & 0o777, 0o700)
+    assert.equal(fs.statSync(path.join(tiles, "ok.png")).mode & 0o777, 0o600)
+    // Redirects are refused, not followed; oversized, empty and error
+    // responses leave nothing behind.
+    for (const name of ["redirect", "big", "empty", "missing"])
+      assert.notEqual(await run(base + "/" + name, path.join(tiles, name + ".png")), 0, name)
+    assert.ok(!hits.includes("/elsewhere"))
+    // The cap cuts the transfer off; it doesn't download everything first.
+    assert.notEqual(await run(base + "/huge", path.join(tiles, "huge.png")), 0)
+    assert.equal(hugeSent, false)
+    assert.deepEqual(fs.readdirSync(tiles), ["ok.png"])
+    // Plain HTTP is refused before any request is made.
+    const plainHits = []
+    const plain = require("node:http").createServer((req, res) => { plainHits.push(req.url); res.end("x") })
+    await new Promise((resolve) => plain.listen(0, "127.0.0.1", resolve))
+    try {
+      assert.notEqual(await run("http://127.0.0.1:" + plain.address().port + "/ok", path.join(tiles, "http.png")), 0)
+      assert.deepEqual(plainHits, [])
+    } finally {
+      plain.close()
+    }
+    // Neither the URL nor the file name is in the process arguments.
+    const request = Api.download(base + "/ok", path.join(tiles, "ok.png"), max, 10)
+    assert.ok(!request.command.some((arg) => arg.includes("127.0.0.1") || arg.includes("ok.png")))
+  } finally {
+    server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

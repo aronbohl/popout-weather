@@ -21,6 +21,9 @@ var FRAME_PATH = /^\/v2\/radar\/[0-9a-f]{1,64}$/
 // The free API serves 2 h of frames at 10 min: 13. Every frame loads a full
 // set of tiles, so only the newest 13 are kept, whatever the response holds.
 var MAX_FRAMES = 13
+// Tiles are downloaded by curl (Api.download) into the private cache and
+// drawn from there, never fetched by Qt itself. Real 512px tiles are 1–20 KB.
+var MAX_TILE_BYTES = 512 * 1024
 
 // Universal Blue, light → heavy, sampled from live tiles; for the legend.
 var LEGEND = ["#88ddee", "#0091ca", "#004768", "#ffee00", "#ff8100", "#e00000", "#ff60ff"]
@@ -101,6 +104,45 @@ function parseFrames(raw) {
 function radarUrl(frame, tile) {
   if (!frame || !validFramePath(frame.path)) return ""
   return TILE_HOST + frame.path + "/512/" + tile.z + "/" + tile.x + "/" + tile.y + "/2/1_1.png"
+}
+
+// A frame's id, the hex at the end of its path ("" if it isn't one).
+function frameId(frame) {
+  return frame && validFramePath(frame.path) ? frame.path.slice(frame.path.lastIndexOf("/") + 1) : ""
+}
+
+// The cache file name for a frame's tile, "<frame id>-<z>-<x>-<y>.png", or
+// "" for anything that isn't a RainViewer frame and a whole-number tile.
+function tileName(frame, tile) {
+  var id = frameId(frame)
+  if (!id || !tile) return ""
+  var parts = [tile.z, tile.x, tile.y]
+  for (var i = 0; i < parts.length; i++)
+    if (typeof parts[i] !== "number" || parts[i] < 0 || Math.floor(parts[i]) !== parts[i]) return ""
+  return id + "-" + parts.join("-") + ".png"
+}
+
+// Run in the tile folder ($POPOUT_WEATHER_DIR) with the current frame ids
+// ($POPOUT_WEATHER_KEEP, space-separated): deletes every file that doesn't
+// belong to one of those frames (expired tiles, leftover .part files) and
+// prints the names of the tiles that remain.
+var SWEEP_SCRIPT = [
+  'cd "$POPOUT_WEATHER_DIR" 2>/dev/null || exit 0',
+  'for f in *; do',
+  '  [ -f "$f" ] || continue',
+  '  id=${f%%-*}',
+  '  case $id in ""|"$f"|*[!0-9a-f]*) rm -f -- "$f"; continue ;; esac',
+  '  case " $POPOUT_WEATHER_KEEP " in',
+  '    *" $id "*) case $f in *.png) printf "%s\\n" "$f" ;; esac ;;',
+  '    *) rm -f -- "$f" ;;',
+  '  esac',
+  'done'
+].join("\n")
+
+// The frame id a cache file name starts with ("" if it isn't one of ours).
+function tileFrameId(name) {
+  var m = /^([0-9a-f]{1,64})-\d+-\d+-\d+\.png$/.exec(String(name))
+  return m ? m[1] : ""
 }
 
 // "now" for the newest frame, else how long before it: "−10m", "−1h 20m".
@@ -196,7 +238,8 @@ function fullMapRedirect(url) {
 if (typeof module !== "undefined") {
   module.exports = {
     TILE: TILE, MIN_ZOOM: MIN_ZOOM, MAX_ZOOM: MAX_ZOOM, MAPS_URL: MAPS_URL, LEGEND: LEGEND,
-    TILE_HOST: TILE_HOST, MAX_FRAMES: MAX_FRAMES,
+    TILE_HOST: TILE_HOST, MAX_FRAMES: MAX_FRAMES, MAX_TILE_BYTES: MAX_TILE_BYTES,
+    frameId: frameId, tileName: tileName, tileFrameId: tileFrameId, SWEEP_SCRIPT: SWEEP_SCRIPT,
     clampZoom: clampZoom, project: project, tiles: tiles, parseFrames: parseFrames,
     radarUrl: radarUrl, frameLabel: frameLabel, basemapView: basemapView, fullMapUrl: fullMapUrl, fullMapRedirect: fullMapRedirect
   }

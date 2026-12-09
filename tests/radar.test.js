@@ -130,3 +130,38 @@ test("radar keeps only the newest frames", () => {
   assert.equal(radar.frames[Radar.MAX_FRAMES - 1].path, "/v2/radar/" + (4999).toString(16))
   assert.ok(radar.frames.every((f, i) => i === 0 || f.time > radar.frames[i - 1].time))
 })
+
+test("tile cache names", () => {
+  const frame = { path: "/v2/radar/1bd7df47758c" }
+  assert.equal(Radar.frameId(frame), "1bd7df47758c")
+  assert.equal(Radar.tileName(frame, { z: 6, x: 14, y: 23 }), "1bd7df47758c-6-14-23.png")
+  assert.equal(Radar.tileFrameId("1bd7df47758c-6-14-23.png"), "1bd7df47758c")
+  assert.equal(Radar.tileName({ path: "/v2/radar/../x" }, { z: 6, x: 14, y: 23 }), "")
+  for (const tile of [{ z: 6, x: 1.5, y: 2 }, { z: 6, x: -1, y: 2 }, { z: "6", x: 1, y: 2 }, null])
+    assert.equal(Radar.tileName(frame, tile), "", JSON.stringify(tile))
+  for (const name of ["1bd7-6-14-23.png.part", "../1bd7-6-14-23.png", "x-6-14-23.png", "1bd7-6-14.png", ""])
+    assert.equal(Radar.tileFrameId(name), "", name)
+})
+
+test("the tile sweep keeps current frames and deletes the rest", () => {
+  const os = require("node:os")
+  const { spawnSync } = require("node:child_process")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "popout-weather-sweep-"))
+  try {
+    const files = ["aa-6-1-2.png", "aa-6-1-3.png.part", "bb-6-1-2.png", "cc-6-1-2.png", "-x.png", "junk", "AA-6-1-2.png"]
+    for (const f of files) fs.writeFileSync(path.join(dir, f), "x")
+    fs.mkdirSync(path.join(dir, "aa-sub"))
+    const run = (keep) => spawnSync("sh", ["-c", Radar.SWEEP_SCRIPT],
+      { env: { ...process.env, POPOUT_WEATHER_DIR: dir, POPOUT_WEATHER_KEEP: keep }, encoding: "utf8" })
+    const out = run("aa cc")
+    assert.equal(out.status, 0)
+    assert.deepEqual(out.stdout.trim().split("\n").sort(), ["aa-6-1-2.png", "cc-6-1-2.png"])
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["aa-6-1-2.png", "aa-6-1-3.png.part", "aa-sub", "cc-6-1-2.png"])
+    assert.equal(run("").stdout, "")
+    assert.deepEqual(fs.readdirSync(dir), ["aa-sub"])
+    assert.equal(spawnSync("sh", ["-c", Radar.SWEEP_SCRIPT],
+      { env: { ...process.env, POPOUT_WEATHER_DIR: path.join(dir, "missing"), POPOUT_WEATHER_KEEP: "" } }).status, 0)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

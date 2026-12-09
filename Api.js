@@ -94,6 +94,41 @@ function curl(url, timeoutSeconds) {
   return { command: argv, environment: { POPOUT_WEATHER_CURL_CONFIG: 'url = "' + quoted + '"' } }
 }
 
+// A GET saved to `file`, as { command, environment } for a Process that
+// exits 0 only when `file` holds the response. For binary responses (radar
+// tiles) that can't pass through a StdioCollector. Like curl(), the URL and
+// the file name (which can carry location-derived tile numbers) reach the
+// shell through owner-only environment variables, not process arguments.
+//
+// - HTTPS only, and no redirects: a 3xx is a failure, never followed.
+// - No more than maxBytes + 1 bytes are written (head -c), and the file is
+//   kept only for a 200 response of 1..maxBytes bytes.
+// - The body lands in `file`.part and is renamed into place when it passes,
+//   so `file` is never partial. Folders are created owner-only (umask 077).
+// `extraArgs` go to curl; the tests use them to trust a local certificate.
+var DOWNLOAD_SCRIPT = [
+  'umask 077',
+  'f=$POPOUT_WEATHER_FILE',
+  'max=$1',
+  'shift',
+  'mkdir -p "${f%/*}" || exit 1',
+  'code=$( { printf "%s\\n" "$POPOUT_WEATHER_CURL_CONFIG" | curl -K - -fsS --proto =https --max-redirs 0 -w "%{stderr}%{response_code}" "$@" | head -c "$((max + 1))" > "$f.part"; } 2>&1 )',
+  'size=$(wc -c < "$f.part" 2>/dev/null | tr -d " ")',
+  'if [ "$code" = 200 ] && [ "$size" -gt 0 ] && [ "$size" -le "$max" ] && mv -f "$f.part" "$f"; then exit 0; fi',
+  'rm -f "$f.part"',
+  'exit 1'
+].join("\n")
+
+function download(url, file, maxBytes, timeoutSeconds, extraArgs) {
+  var argv = ["sh", "-c", DOWNLOAD_SCRIPT, "sh", String(Math.max(1, Math.floor(maxBytes))),
+    "--max-time", String(timeoutSeconds || 15)].concat(extraArgs || [])
+  var quoted = String(url).replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  return {
+    command: argv,
+    environment: { POPOUT_WEATHER_CURL_CONFIG: 'url = "' + quoted + '"', POPOUT_WEATHER_FILE: String(file) }
+  }
+}
+
 // A Process's collected output, or "" (a failed request) when it reached the
 // cap. Every caller already treats empty output as failure. Characters
 // undercount UTF-8 bytes, so a cut that lands inside a multibyte character
@@ -107,6 +142,6 @@ if (typeof module !== "undefined") {
   module.exports = {
     USER_AGENT: USER_AGENT, forecastUrl: forecastUrl, airQualityUrl: airQualityUrl, geocodeUrl: geocodeUrl,
     alertsUrl: alertsUrl, nwsCovers: nwsCovers, curl: curl,
-    MAX_RESPONSE_BYTES: MAX_RESPONSE_BYTES, bounded: bounded
+    MAX_RESPONSE_BYTES: MAX_RESPONSE_BYTES, bounded: bounded, download: download
   }
 }

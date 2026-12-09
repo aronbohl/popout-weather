@@ -13,6 +13,8 @@ Box {
 
   required property var radar        // service.radar: { host, frames } or null
   required property var location
+  // Where tiles are downloaded to (owner-only, inside the plugin's cache).
+  required property string tileDir
   property bool active: true         // focused window: animate the loop
   // Zoom 6 shows a few hundred km around the location: enough for nearby
   // borders and cities in a 240px-tall panel. RainViewer stops at 7.
@@ -53,8 +55,117 @@ Box {
     }
     if (next) loadedFrames = next
   }
-  onCurrentChanged: loadNearby()
+  onCurrentChanged: { loadNearby(); pumpTiles() }
   onWantedChanged: loadNearby()
+  onLoadedFramesChanged: pumpTiles()
+  onTilesChanged: pumpTiles()
+
+  // Tiles are never fetched by Qt: Image would follow redirects anywhere and
+  // buffer replies of any size. curl downloads each one (TileFetcher) into
+  // tileDir, and Image draws the local file. tileState: cache file name →
+  // "loading", "ready", or the time it last failed (retried after a minute).
+  property var tileState: ({})
+  // Nothing downloads until the files already on disk are known.
+  property bool tilesListed: false
+  readonly property var tileFetchers: [fetcher0, fetcher1, fetcher2]
+
+  function tileSource(frame, tile) {
+    let name = Radar.tileName(frame, tile)
+    if (!name || tileState[name] !== "ready") return ""
+    return "file://" + (tileDir + "/" + name).split("/").map(encodeURIComponent).join("/")
+  }
+
+  function setTiles(changes) {
+    let next = Object.assign({}, tileState)
+    for (let name in changes) {
+      if (changes[name] === undefined) delete next[name]
+      else next[name] = changes[name]
+    }
+    tileState = next
+  }
+
+  // The next tile to fetch: the current frame's first, then the frames
+  // after it, among those loadNearby() let load.
+  function nextTile() {
+    let now = Date.now()
+    for (let k = 0; k < frames.length; k++) {
+      let frame = frames[(current + k) % frames.length]
+      if (!loadedFrames[frame.path]) continue
+      for (let i = 0; i < tiles.length; i++) {
+        let name = Radar.tileName(frame, tiles[i])
+        let state = name ? tileState[name] : "skip"
+        if (state === undefined || (typeof state === "number" && now - state > 60000))
+          return { name: name, frame: frame, tile: tiles[i] }
+      }
+    }
+    return null
+  }
+
+  function pumpTiles() {
+    if (!tileDir || !tilesListed) return
+    for (let w = 0; w < tileFetchers.length; w++) {
+      if (tileFetchers[w].key !== "") continue
+      let job = nextTile()
+      if (!job) return
+      let change = {}
+      change[job.name] = "loading"
+      setTiles(change)
+      tileFetchers[w].fetch(job.name, Radar.radarUrl(job.frame, job.tile), tileDir + "/" + job.name,
+        Radar.MAX_TILE_BYTES)
+    }
+  }
+
+  function tileFetched(name, ok) {
+    let change = {}
+    change[name] = ok ? "ready" : Date.now()
+    setTiles(change)
+    Qt.callLater(pumpTiles)
+  }
+
+  TileFetcher { id: fetcher0; onFetched: (key, ok) => root.tileFetched(key, ok) }
+  TileFetcher { id: fetcher1; onFetched: (key, ok) => root.tileFetched(key, ok) }
+  TileFetcher { id: fetcher2; onFetched: (key, ok) => root.tileFetched(key, ok) }
+
+  // When the frames change: delete files of frames that have expired (and
+  // anything else in tileDir), forget their state, and mark the tiles still
+  // on disk as ready so a restart doesn't fetch them again.
+  property bool sweepQueued: false
+  function sweepTiles() {
+    if (!tileDir) return
+    if (tileSweep.running) {
+      sweepQueued = true
+      return
+    }
+    let ids = frames.map(Radar.frameId).filter(function(id) { return id !== "" })
+    let drop = {}
+    for (let name in tileState)
+      if (ids.indexOf(Radar.tileFrameId(name)) === -1) drop[name] = undefined
+    setTiles(drop)
+    tileSweep.environment = { POPOUT_WEATHER_DIR: tileDir, POPOUT_WEATHER_KEEP: ids.join(" ") }
+    tileSweep.running = true
+  }
+
+  Process {
+    id: tileSweep
+    command: ["sh", "-c", Radar.SWEEP_SCRIPT]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        let ready = {}
+        let names = text.split("\n")
+        for (let i = 0; i < names.length; i++)
+          if (Radar.tileFrameId(names[i]) && root.tileState[names[i]] !== "ready") ready[names[i]] = "ready"
+        root.setTiles(ready)
+        root.tilesListed = true
+        Qt.callLater(root.pumpTiles)
+      }
+    }
+    onExited: {
+      if (!root.sweepQueued) return
+      root.sweepQueued = false
+      Qt.callLater(root.sweepTiles)
+    }
+  }
 
   FileView {
     path: root.wanted ? decodeURIComponent(Qt.resolvedUrl("../data/basemap.json").toString().replace(/^file:\/\//, "")) : ""
@@ -89,8 +200,11 @@ Box {
 
   onFramesChanged: {
     if (!paused) frameIndex = -1
+    sweepTiles()
     loadNearby()
   }
+  onTileDirChanged: sweepTiles()
+  Component.onCompleted: sweepTiles()
 
   // ~1.6 frames a second through the two hours, holding on "now".
   Timer {
@@ -139,7 +253,7 @@ Box {
             width: Radar.TILE
             height: Radar.TILE
             sourceSize: Qt.size(Radar.TILE * 2, Radar.TILE * 2)
-            source: root.loadedFrames[frame.modelData.path] ? Radar.radarUrl(frame.modelData, modelData) : ""
+            source: root.tileSource(frame.modelData, modelData)
             asynchronous: true
             opacity: 0.85
           }

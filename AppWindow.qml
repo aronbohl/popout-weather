@@ -557,6 +557,7 @@ Item {
                   width: parent.width
                   tokens: root.tokens
                   radar: root.service.radar
+                  tileDir: root.service.cacheDir + "/radar"
                   location: root.service.location
                   focused: root.focusedPane === 3
                   active: window.visible && root.hyprWindow !== null && root.hyprWindow.activated
